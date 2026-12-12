@@ -1398,12 +1398,12 @@ void GameUi::drawQuestLog(w3n::GameSession& g, const Input& in) {
         for (const std::string& p : g.questProgress(e))
             body.push_back({p == "(complete)" ? kGreen : p == "(failed)" ? kRed : kText,
                             "  " + (p == "(complete)" ? std::string(tr("(complete)", "(выполнено)")) : p == "(failed)" ? std::string(tr("(failed)", "(провалено)")) : p),
-                            Font::Small});
+                            listFont()});
         if (q) {
-            for (const std::string& l : HudList::wrap(q->objectives, kTouchW - 12)) body.push_back({kGrey, l, Font::Small});
+            for (const std::string& l : HudList::wrap(q->objectives, kTouchW - 12, listFont())) body.push_back({kGrey, l, listFont()});
             if (!q->details.empty()) {
-                body.push_back({kGold, tr("Description", "Описание"), Font::Small});
-                for (const std::string& l : HudList::wrap(q->details, kTouchW - 12)) body.push_back({kGrey, l, Font::Small});
+                body.push_back({kGold, tr("Description", "Описание"), listFont()});
+                for (const std::string& l : HudList::wrap(q->details, kTouchW - 12, listFont())) body.push_back({kGrey, l, listFont()});
             }
             // 6.94: the rewards, as in the quest window: the ones to choose from, the fixed ones, the money (a tap shows the item)
             bool anyChoice = false, anyFixed = false;
@@ -1423,9 +1423,9 @@ void GameUi::drawQuestLog(w3n::GameSession& g, const Input& in) {
                 body.push_back({kGold, anyChoice ? tr("You will also receive:", "А также:") : tr("You will receive:", "Вы получите:"), Font::Normal});
                 for (int i = 0; i < 4; ++i) if (q->rewardItem[i]) itemLine(q->rewardItem[i], q->rewardCount[i]);
             }
-            if (q->money) body.push_back({kText, std::string(tr("Money: ", "Деньги: ")) + w3n::moneyText(q->money), Font::Small});
+            if (q->money) body.push_back({kText, std::string(tr("Money: ", "Деньги: ")) + w3n::moneyText(q->money), listFont()});
         } else {
-            body.push_back({kGrey, tr("(asking the server...)", "(запрос к серверу...)"), Font::Small});
+            body.push_back({kGrey, tr("(asking the server...)", "(запрос к серверу...)"), listFont()});
         }
         const int top = kTop + 4, bottom = by - 4;
         auto lineH = [&](const L& l) { return l.item ? 24 : HudList::lineHeight(l.f); };
@@ -1609,10 +1609,15 @@ void GameUi::drawSocial(w3n::GameSession& g, const Input& in) {
 // ------------------------------------------------------------------ Settings: controls, graphics, interface
 void GameUi::drawSettings(const Input& in) {
     const char* names[4] = {tr("Controls", "Управление"), tr("Graphics", "Графика"), tr("Interface", "Интерфейс"),
-                            tr("FSR", "FSR")};
+                            
 #if defined(W3D_COMPAT)
-    const int nTabs = 3;   // WoWVita: no FSR page (the world is drawn at the Vita's own resolution)
-    if (subSettings_ > 2) subSettings_ = 0;
+                            tr("Touch", "Сенсор")};
+#else
+                            "FSR"};
+#endif
+#if defined(W3D_COMPAT)
+    const int nTabs = 4;
+    if (subSettings_ > 3) subSettings_ = 0;
 #else
     const int nTabs = 4;
 #endif
@@ -1651,8 +1656,13 @@ void GameUi::drawSettings(const Input& in) {
             opt(220, 96, tr("Off", "Выкл"), !c.faceMovement, 21);
             y += 21;
             label(btnText("{ZL} / {ZR}").c_str());
+#if defined(W3D_COMPAT)
+            opt(120,96,c.rearTriggers?"Rear: on":"Rear: off",c.rearTriggers,232);
+            list_.textFit(222,y+4,"Tap sets 1-4",95,kText,false);
+#else
             opt(120, 96, tr("Hold", "Удерживать"), !c.toggleModifiers, 30);
             opt(220, 96, tr("Toggle", "Переключать"), c.toggleModifiers, 31);
+#endif
             y += 21;
         }
         label(tr("Camera", "Камера"));
@@ -1742,6 +1752,15 @@ void GameUi::drawSettings(const Input& in) {
         for (int i = 0; i < 3; ++i) opt(120 + i * 65, 62, hz[i], c.horizon == i, 210 + i);
     } else {
         y -= 4;
+#if defined(W3D_COMPAT)
+        label("Auto loot"); opt(120,96,c.autoLoot?"On":"Off",c.autoLoot,230); y+=20;
+        label("Text size"); opt(120,96,"Normal",!c.bigText,110); opt(220,96,"Large",c.bigText,110); y+=20;
+        label("Edge AA (test)"); opt(120,96,c.edgeAA?"On":"Off",c.edgeAA,231); y+=20;
+        label("Rear L2 / R2"); opt(120,96,c.rearTriggers?"On":"Off",c.rearTriggers,232); y+=20;
+        list_.textFit(6,y+2,"Tap corpse to loot. Pinch map to zoom.",308,kText,false); y+=20;
+        list_.textFit(6,y+2,"Tap 1-4 for sets; P for hotbar page.",308,kText,false); y+=20;
+        list_.textFit(6,y+2,"Rear left/right: L2/R2 (Forever scheme)",308,kText,false);
+#else
         label(tr("Internal width", "Внутр. ширина"));   // 7.27: 0 off, 1 sharp at 1:1, 2..4 lower and upscaled
         const char* fm[5] = {tr("Off", "Выкл"), tr("Sharp", "Резк."), "320", "240", "200"};
         for (int i = 0; i < 5; ++i) opt(120 + i * 39, 39, fm[i], c.fsr == i, 220 + i);
@@ -1761,6 +1780,7 @@ void GameUi::drawSettings(const Input& in) {
         y += 20;
         list_.textFit(120, y + 2, tr("Changes on the fly, no restart", "Меняется на лету, без перезапуска"),
                       190, kGrey, false, Font::Small);
+#endif
     }
     // 8 rows on Graphics since the particles (stage 5.32), 7 on Interface since the perf log (stage 6), the FSR page
     // (7.27) has its own tabs: Debug / Quit stay on the Controls page and in START

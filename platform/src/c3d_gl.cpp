@@ -1033,6 +1033,9 @@ void bindTarget(Target* t) {
 // ------------------------------------------------------------------ composing the screens onto the display
 GLuint g_blitProg = 0;
 GLint g_blitTex = -1;
+GLuint g_edgeProg = 0;
+GLint g_edgeTex=-1, g_edgeStep=-1;
+bool g_edgeAA=false, g_edgeAttempted=false;
 
 void initBlit() {
 #if W3D_GL_CG
@@ -1056,6 +1059,56 @@ void initBlit() {
     glBindAttribLocation(g_blitProg, 1, "a1");
     glLinkProgram(g_blitProg);
     g_blitTex = glGetUniformLocation(g_blitProg, "tex0");
+}
+
+// A lightweight directional edge filter on the native scene texture. Not MSAA.
+// The separate bottom UI texture is never filtered by this shader.
+void initEdgeAA() {
+    g_edgeAttempted=true;
+#if W3D_GL_CG
+    const char* vs="void main(float2 a0, float2 a1, float4 out vgl_Position : POSITION, float2 out vtc0 : TEXCOORD0) { vgl_Position=float4(a0,0.0,1.0); vtc0=a1; }";
+    const char* fs=R"CG(
+float lum(float3 c) { return dot(c,float3(0.299,0.587,0.114)); }
+float4 main(float2 vtc0 : TEXCOORD0, uniform sampler2D tex0, uniform float4 pixelStep) : COLOR {
+ float3 m=tex2D(tex0,vtc0).rgb;
+ float3 n=tex2D(tex0,vtc0+float2(0,pixelStep.y)).rgb;
+ float3 s=tex2D(tex0,vtc0-float2(0,pixelStep.y)).rgb;
+ float3 e=tex2D(tex0,vtc0+float2(pixelStep.x,0)).rgb;
+ float3 w=tex2D(tex0,vtc0-float2(pixelStep.x,0)).rgb;
+ float lm=lum(m), ln=lum(n), ls=lum(s), le=lum(e), lw=lum(w);
+ float hi=max(lm,max(max(ln,ls),max(le,lw))), lo=min(lm,min(min(ln,ls),min(le,lw)));
+ float amount=saturate((hi-lo-max(0.06,hi*0.12))*3.0)*0.35;
+ float3 neighbor=abs(ln-ls)>abs(le-lw)?(n+s)*0.5:(e+w)*0.5;
+ return float4(lerp(m,neighbor,amount),1.0);
+})CG";
+#else
+    const char* vs="#version 100\nattribute vec2 a0; attribute vec2 a1; varying vec2 vtc0; void main(){gl_Position=vec4(a0,0.0,1.0);vtc0=a1;}";
+    const char* fs=R"GLSL(#version 100
+precision mediump float;
+varying vec2 vtc0; uniform sampler2D tex0; uniform vec4 pixelStep;
+float lum(vec3 c){return dot(c,vec3(0.299,0.587,0.114));}
+void main(){
+ vec3 m=texture2D(tex0,vtc0).rgb;
+ vec3 n=texture2D(tex0,vtc0+vec2(0.0,pixelStep.y)).rgb;
+ vec3 s=texture2D(tex0,vtc0-vec2(0.0,pixelStep.y)).rgb;
+ vec3 e=texture2D(tex0,vtc0+vec2(pixelStep.x,0.0)).rgb;
+ vec3 w=texture2D(tex0,vtc0-vec2(pixelStep.x,0.0)).rgb;
+ float lm=lum(m),ln=lum(n),ls=lum(s),le=lum(e),lw=lum(w);
+ float hi=max(lm,max(max(ln,ls),max(le,lw))),lo=min(lm,min(min(ln,ls),min(le,lw)));
+ float a=clamp((hi-lo-max(0.06,hi*0.12))*3.0,0.0,1.0)*0.35;
+ vec3 neighbor=abs(ln-ls)>abs(le-lw)?(n+s)*0.5:(e+w)*0.5;
+ gl_FragColor=vec4(mix(m,neighbor,a),1.0);
+})GLSL";
+#endif
+    GLuint v=compileShader(GL_VERTEX_SHADER,vs,"edge AA vertex"), f=compileShader(GL_FRAGMENT_SHADER,fs,"edge AA fragment");
+    if(!v || !f) { if(v)glDeleteShader(v);if(f)glDeleteShader(f);return; }
+    GLuint prog=glCreateProgram();glAttachShader(prog,v);glAttachShader(prog,f);
+    glBindAttribLocation(prog,0,"a0");glBindAttribLocation(prog,1,"a1");glLinkProgram(prog);
+    GLint ok=0;glGetProgramiv(prog,GL_LINK_STATUS,&ok);glDeleteShader(v);glDeleteShader(f);
+    if(!ok){logf("compat: edge AA link failed; using ordinary blit\n");glDeleteProgram(prog);return;}
+    g_edgeTex=glGetUniformLocation(prog,"tex0");g_edgeStep=glGetUniformLocation(prog,"pixelStep");
+    if(g_edgeTex<0 || g_edgeStep<0){glDeleteProgram(prog);return;}
+    g_edgeProg=prog;
 }
 
 // A texture onto a display rect. Render targets have their row 0 at the bottom (GL), the console's at the top.
@@ -1114,7 +1167,14 @@ void compose() {
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     for (int a = 2; a < 16; ++a) glDisableVertexAttribArray(a);
-    if (Target* top = g_outputs[GFX_TOP][GFX_LEFT]) blit(top, compat::layoutTop());
+    if (Target* top = g_outputs[GFX_TOP][GFX_LEFT]) {
+        if(g_edgeAA && !g_edgeAttempted) initEdgeAA();
+        if(g_edgeAA && g_edgeProg) {
+            glUseProgram(g_edgeProg);glUniform1i(g_edgeTex,0);glUniform4f(g_edgeStep,1.0f/top->w,1.0f/top->h,0.0f,0.0f);
+        }
+        blit(top,compat::layoutTop());
+        glUseProgram(g_blitProg);glUniform1i(g_blitTex,0);
+    }
     // the touch screen: the GPU's target once drawn, the console from consoleInit / consoleClear until then
     Target* bot = g_outputs[GFX_BOTTOM][GFX_LEFT];
     if (bot && bot->drawn) compat::consoleHide();
@@ -1138,6 +1198,8 @@ void compose() {
 
 // ================================================================== public citro3d API
 extern "C" {
+
+void compatSetEdgeAA(bool on) {g_edgeAA=on;}
 
 bool C3D_Init(size_t cmdBufSize) {
     (void)cmdBufSize;

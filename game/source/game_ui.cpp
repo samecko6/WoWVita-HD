@@ -102,6 +102,10 @@ std::vector<GameUi::Tab> GameUi::tabOrder() const {
     return {Tab::Combat, Tab::Map, Tab::Bags, Tab::Spells, Tab::Quests, Tab::Chat, Tab::Social, Tab::Settings};
 }
 
+void GameUi::openTrackedQuest(w3n::GameSession& g, uint32_t id) {
+    const auto log=g.questLog();
+    for(size_t i=0;i<log.size();++i) if(log[i].id==id) { setTab(Tab::Quests); logSel_=(int)i; logView_=1; questScroll_=0; dirty_=true; return; }
+}
 void GameUi::setTab(Tab t) {
     if (t != tab_) {
         selected_ = page_ = 0;
@@ -473,7 +477,7 @@ void GameUi::interactAction(w3n::GameSession& g, const Input& in, Output& out) {
     const w3n::WorldObject* t = g.objects.find(g.target());
     // New 3DS: in combat (or at a living enemy) the interact button starts auto-attack
     if (new3ds && g.life() == w3n::Life::Alive && !g.attackWanted() &&
-        ((t && g.enemyLike(*t)) || (g.inCombat() && (!t || t->dead())))) {
+        ((t && !t->dead() && g.enemyLike(*t)) || (g.inCombat() && !t))) {
         pressSpell(g, w3n::kSpellAttack, in, out);
         return;
     }
@@ -1348,6 +1352,9 @@ void GameUi::doAction(w3n::GameSession& g, const Input& in, Act act, int arg, Ou
                 case 170: case 171: case 172: in.cfg->effects = arg - 170; out.graphicsChanged = true; break;
                 case 100: in.cfg->lang = (in.cfg->lang + 1) % ui::kLangCount; ui::setLanguage(in.cfg->lang); break;
             case 101: case 102: case 103: case 104: in.cfg->lang = arg - 100; ui::setLanguage(in.cfg->lang); break;
+                case 231: in.cfg->edgeAA = !in.cfg->edgeAA; break;
+                case 232: in.cfg->rearTriggers = !in.cfg->rearTriggers; break;
+                case 230: in.cfg->autoLoot = !in.cfg->autoLoot; break;
                 case 110: in.cfg->bigText = !in.cfg->bigText; break;
                 case 120: in.cfg->dimHud = !in.cfg->dimHud; break;
                 case 121: in.cfg->chatBubbles = !in.cfg->chatBubbles; break;

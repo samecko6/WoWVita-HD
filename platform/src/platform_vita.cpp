@@ -39,6 +39,10 @@ extern "C" {
 unsigned int _newlib_heap_size_user = W3D_VITA_HEAP_MB * 1024 * 1024;
 }
 
+extern "C" bool compatMapGestureAllowed();
+extern "C" void compatCancelGesture();
+extern "C" void compatPushPinch(int);
+
 namespace {
 
 const int kW = 960, kH = 544;
@@ -100,18 +104,29 @@ void readInput() {
     if (g_ry >= th) k |= KEY_CSTICK_UP;
     if (g_ry <= -th) k |= KEY_CSTICK_DOWN;
 
-    // (ZL / ZR: touch buttons over the hotbars, game/source/main.cpp - the rear panel is not used)
+    SceTouchData rear{}; sceTouchPeek(SCE_TOUCH_PORT_BACK,&rear,1);
+    for(unsigned i=0;i<rear.reportNum;++i) {
+        const int x=rear.report[i].x; const int width=g_rear.maxAaX-g_rear.minAaX+1;
+        if(x<g_rear.minAaX+width/3) k|=KEY_ZL;
+        if(x>g_rear.minAaX+2*width/3) k|=KEY_ZR;
+    }
 
     // front panel: the touch screen; two fingers switch the layout
     SceTouchData front;
     memset(&front, 0, sizeof front);
     sceTouchPeek(SCE_TOUCH_PORT_FRONT, &front, 1);
     const int fingers = (int)front.reportNum;
-    if (fingers >= 2 && g_frontFingers < 2) compat::layoutNextMode();
+    static bool multi=false, pinch=false; static float base=0;
+    if(fingers>=2) {
+        int ax=frontX(front.report[0].x),ay=frontY(front.report[0].y),bx=frontX(front.report[1].x),by=frontY(front.report[1].y),tx0,ty0,tx1,ty1;
+        float d=std::hypot(float(ax-bx),float(ay-by));
+        if(!multi) { multi=true; compatCancelGesture(); pinch=compatMapGestureAllowed() && compat::layoutToTouch(ax,ay,&tx0,&ty0) && compat::layoutToTouch(bx,by,&tx1,&ty1) && tx0>=2 && tx0<260 && tx1>=2 && tx1<260 && ty0>=22 && ty0<194 && ty1>=22 && ty1<194; base=d; if(!pinch) compat::layoutNextMode(); }
+        else if(pinch && base>15 && d>base*1.30f) {compatPushPinch(1);base=d;}
+        else if(pinch && base>15 && d<base/1.30f) {compatPushPinch(-1);base=d;}
+    } else if(!fingers) {multi=false;pinch=false;}
     g_frontFingers = fingers;
-    int tx = 0, ty = 0;
-    g_touch = compat::layoutTouch(fingers == 1, fingers == 1 ? frontX(front.report[0].x) : 0,
-                                  fingers == 1 ? frontY(front.report[0].y) : 0, &tx, &ty);
+    int tx=0,ty=0; bool single=fingers==1 && !multi;
+    g_touch=compat::layoutTouch(single,single?frontX(front.report[0].x):0,single?frontY(front.report[0].y):0,&tx,&ty);
     if (g_touch) {
         g_tx = tx;
         g_ty = ty;

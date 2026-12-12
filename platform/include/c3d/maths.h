@@ -34,7 +34,7 @@
  */
 #define C3D_AngleFromDegrees(_angle) ((_angle)*M_TAU/360.0f)
 
-#define C3D_AspectRatioTop (400.0f / 240.0f) ///< Aspect ratio for 3DS top screen
+#define C3D_AspectRatioTop (960.0f / 544.0f) ///< Aspect ratio for 3DS top screen
 #define C3D_AspectRatioBot (320.0f / 240.0f) ///< Aspect ratio for 3DS bottom screen
 
 /**

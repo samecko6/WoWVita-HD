@@ -53,6 +53,9 @@ bool PadConfig::load(const char* path) {
         else if (!strcmp(key, "doodads")) doodads = v != 0;
         else if (!strcmp(key, "stats")) showStats = v != 0;
         else if (!strcmp(key, "effects")) effects = v < 0 ? 0 : v > 2 ? 2 : v;
+        else if (!strcmp(key, "edgeaa")) edgeAA = v != 0;
+        else if (!strcmp(key, "reartriggers")) rearTriggers = v != 0;
+        else if (!strcmp(key, "autoloot")) autoLoot = v != 0;
         else if (!strcmp(key, "bigtext")) bigText = v != 0;
         else if (!strcmp(key, "dimhud")) dimHud = v != 0;
         else if (!strcmp(key, "bubbles")) chatBubbles = v != 0;
@@ -93,6 +96,7 @@ std::string PadConfig::text() const {
             ambVol, topMode, fsr, effects, showStats ? 1 : 0, groundCast, perfLog ? 1 : 0, gpuKick ? 1 : 0, vsync ? 1 : 0, fadeIn ? 1 : 0, horizon,
             staticBatch ? 1 : 0, lodPixels, doodadRange, doodadWide, pvs ? 1 : 0, interiorFar ? 1 : 0, hlod);
     if (n < (int)sizeof b) n += snprintf(b + n, sizeof b - (size_t)n, "pace %d\nautodetail %d\nghostfog %.2f\n", pace, autoDetail ? 1 : 0, ghostFog);   // 6.71
+    if (n < (int)sizeof b) n += snprintf(b+n,sizeof b-(size_t)n,"autoloot %d\nedgeaa %d\nreartriggers %d\n",autoLoot?1:0,edgeAA?1:0,rearTriggers?1:0);
     return std::string(b, (size_t)std::max(0, std::min(n, (int)sizeof b - 1)));
 }
 

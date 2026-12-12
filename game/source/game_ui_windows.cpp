@@ -503,10 +503,10 @@ void GameUi::drawQuest(w3n::GameSession& g) {
     struct L { uint32_t color; std::string text; Font f; int act = -1, arg = -1; uint32_t item = 0; };
     std::vector<L> body;
     for (const std::string& l : HudList::wrap(d.title, kTouchW - 24, Font::Normal)) body.push_back({kGold, l, Font::Normal});
-    for (const std::string& l : paragraphs(d.text, kTouchW - 24, Font::Small)) body.push_back({kText, l, Font::Small});
+    for (const std::string& l : paragraphs(d.text, kTouchW - 24, listFont())) body.push_back({kText, l, listFont()});
     if (d.kind == w3n::QuestDialog::Kind::Details && !d.objectives.empty()) {
         body.push_back({kGold, tr("Quest Objectives", "Цели задания"), Font::Normal});
-        for (const std::string& l : paragraphs(d.objectives, kTouchW - 24, Font::Small)) body.push_back({kText, l, Font::Small});
+        for (const std::string& l : paragraphs(d.objectives, kTouchW - 24, listFont())) body.push_back({kText, l, listFont()});
     }
     if (d.kind == w3n::QuestDialog::Kind::RequestItems) {
         if (!d.required.empty() || d.requiredMoney) body.push_back({kGold, tr("Required items", "Нужные предметы"), Font::Normal});
@@ -514,11 +514,11 @@ void GameUi::drawQuest(w3n::GameSession& g) {
         for (const w3n::QuestItemLine& it : d.required) {
             uint32_t have = 0;
             for (const w3n::InvItem& x : inv) if (x.entry == it.item) have += x.count;
-            L l{have >= it.count ? kGreen : kRed, g.itemName(it.item) + " " + std::to_string(std::min(have, it.count)) + "/" + std::to_string(it.count), Font::Small};
+            L l{have >= it.count ? kGreen : kRed, g.itemName(it.item) + " " + std::to_string(std::min(have, it.count)) + "/" + std::to_string(it.count), listFont()};
             l.item = it.item;
             body.push_back(l);
         }
-        if (d.requiredMoney) body.push_back({kText, std::string(tr("Money: ", "Деньги: ")) + w3n::moneyText(d.requiredMoney), Font::Small});
+        if (d.requiredMoney) body.push_back({kText, std::string(tr("Money: ", "Деньги: ")) + w3n::moneyText(d.requiredMoney), listFont()});
     }
     if (d.kind != w3n::QuestDialog::Kind::RequestItems && (!d.choices.empty() || !d.rewards.empty() || d.money)) {
         body.push_back({kGold, d.choices.empty() ? tr("You will receive:", "Вы получите:") : tr("Choose one reward:", "Выберите награду:"), Font::Normal});
@@ -536,7 +536,7 @@ void GameUi::drawQuest(w3n::GameSession& g) {
             l.item = it.item;
             body.push_back(l);
         }
-        if (d.money) body.push_back({kText, std::string(tr("Money: ", "Деньги: ")) + w3n::moneyText(d.money), Font::Small});
+        if (d.money) body.push_back({kText, std::string(tr("Money: ", "Деньги: ")) + w3n::moneyText(d.money), listFont()});
     }
     const int top = kTop + 8, bottom = by - 4;
     auto lineH = [&](const L& l) { return l.item ? 24 : HudList::lineHeight(l.f); };

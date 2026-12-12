@@ -17,6 +17,7 @@
 // soft targeting (a spell or attack without a living target takes the enemy in front), interact (the target, else
 // the nearest lootable corpse / NPC in front), assist, last hostile target, aiming with the C-Stick while L/R is held.
 #pragma once
+#include <algorithm>
 #include <3ds.h>
 #include <stdint.h>
 
@@ -103,6 +104,12 @@ public:
     };
     Panel panel(const w3n::GameSession& g) const;   // what the centre area shows now
     Tab tab() const { return tab_; }
+    void openTrackedQuest(w3n::GameSession& g, uint32_t id);
+    void openMapTouch() { setTab(Tab::Map); }
+    bool mapPinchAllowed(const w3n::GameSession& g) const { return gamePage_ && tab_==Tab::Map && panel(g)==Panel::Tabs; }
+    void pinchMap(int delta) { if(delta) { mapZoom_=std::clamp(delta>0?mapZoom_*2:mapZoom_/2,1,4); if(mapZoom_==1) mapPanned_=false; dirty_=true; } }
+    void cancelTouchGesture() { press_=Press(); drag_=Drag(); }
+
     // UI stage 14: the Equipment page is shown (no window over it): the top screen shows the character window instead of the HUD
     bool charSheetOpen(const w3n::GameSession& g) const { return tab_ == Tab::Bags && subBags_ == 1 && panel(g) == Panel::Tabs; }
     bool pinned() const { return pinned_; }

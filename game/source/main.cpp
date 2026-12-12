@@ -770,6 +770,12 @@ static void fail(const char* msg) {
 #if defined(W3D_COMPAT)
 // WoWVita (platform/src/layout.cpp): a tap on the scene, in top-screen pixels (400x240); 1 once per tap
 extern "C" int compatWorldTap(int* x, int* y);
+extern "C" void compatOpenPanel();
+extern "C" void compatMapGesture(bool);
+extern "C" int compatTakePinch();
+extern "C" bool compatTakeGestureCancel();
+extern "C" void compatTakeDrag(int*,int*);
+extern "C" void compatSetEdgeAA(bool);
 
 // The unit drawn under top-screen pixel (x, y): its box from the feet to the head (by its scale), widened to a finger;
 // of several the nearest to the camera, else the one whose middle is nearest within 28 px. 0: none.
@@ -792,7 +798,9 @@ static uint64_t unitAtScreen(w3n::GameSession& g, const Camera& cam, int x, int 
         const float feet[3] = {p[0], p[1], p[2]}, head[3] = {p[0], p[1], p[2] + 2.0f * scale};
         float fx, fy, hx, hy;
         if (!hudProject(hi, feet, &fx, &fy) || !hudProject(hi, head, &hx, &hy)) continue;
-        const float h = std::max(fy - hy, 8.0f), halfW = std::max(h * 0.3f, 10.0f), cx = (fx + hx) * 0.5f;
+        const bool corpse=o.dead();
+        if(corpse) { hx=fx; hy=fy-5.0f; }
+        const float h = std::max(fy - hy, 8.0f), halfW = corpse ? std::max(16.0f,90.0f/std::max(dist,1.0f)) : std::max(h*0.3f,10.0f), cx = (fx + hx) * 0.5f;
         if (x >= cx - halfW && x <= cx + halfW && y >= hy - 6 && y <= fy + 6) {
             if (dist < bestDist) { bestDist = dist; best = guid; }
         } else {
@@ -1369,11 +1377,17 @@ int main() {
         // (perf log: the frame's marks start in perf::endFrame of the previous one, so nothing between frames is lost)
 
         perf::mark("input");
+#if defined(W3D_COMPAT)
+        compatSetEdgeAA(padCfg.edgeAA);
+#endif
         hidScanInput();
         u32 down = hidKeysDown(), held = hidKeysHeld();
 #if defined(W3D_COMPAT)
         int worldTapX = 0, worldTapY = 0;   // WoWVita: a tap on the scene this frame (taken every frame: none goes stale)
         const bool worldTap = compatWorldTap(&worldTapX, &worldTapY) != 0;
+        int dragX=0,dragY=0; compatTakeDrag(&dragX,&dragY);
+        const int pinchDelta=compatTakePinch(); const bool cancelGesture=compatTakeGestureCancel();
+        compatMapGesture(false);
 #endif
 
         const u32 padDown = down;   // 7.08: as pressed (the game below takes A / B from 'down' while walking: the intro's skip never saw them)
@@ -1448,40 +1462,65 @@ int main() {
             touchPosition tp{};
             if (held & KEY_TOUCH) hidTouchRead(&tp);
 #if defined(W3D_COMPAT)
-            // WoWVita: the hotbar sets' L2 / R2 (ZL / ZR) are touch buttons over the bars (hud_game.cpp): a tap latches
-            // the button on, the next tap off - no rear touch, no finger held on the screen
-            static bool latchZL = false, latchZR = false;
-            const u32 latchedBefore = (latchZL ? KEY_ZL : 0) | (latchZR ? KEY_ZR : 0);
-            if (padCfg.scheme == PadScheme::Old3DS) latchZL = latchZR = false;   // (Classic has no sets on ZL / ZR)
-            {   // a tap on the world selects the unit under the finger; a tap on the selected one interacts
-                // (the buttons' boxes, generous for a finger: top-screen pixels around 2..34 / 366..398 x 151..166)
-                const bool onZL = worldTap && worldTapX < 52 && worldTapY >= 136 && worldTapY < 180;
-                const bool onZR = worldTap && worldTapX >= kHudW - 52 && worldTapY >= 136 && worldTapY < 180;
-                if (padCfg.scheme != PadScheme::Old3DS && (onZL || onZR)) {
-                    if (onZL) latchZL = !latchZL;
-                    else latchZR = !latchZR;
-                } else if (worldTap) {
-                    const uint64_t hit = unitAtScreen(gs, cam, worldTapX, worldTapY, g_login.sessionMs());
-                    if (hit && hit == gs.target()) down |= padCfg.scheme == PadScheme::Old3DS ? KEY_A : KEY_Y;
-                    else if (hit) gs.setTarget(hit, g_login.sessionMs());
+            static int touchSet=0;
+            int touchSlot=-1, touchPage=0;
+            bool touchInteract=false;
+            const bool freeHud=gameUi.gamePage() && gameUi.panel(gs)==GameUi::Panel::Tabs && !gameUi.charSheetOpen(gs) && gs.life()==w3n::Life::Alive;
+            if(cancelGesture) gameUi.cancelTouchGesture();
+            if(pinchDelta && gameUi.mapPinchAllowed(gs)) gameUi.pinchMap(pinchDelta);
+            if(worldTap && freeHud) {
+                const int x=worldTapX,y=worldTapY;
+                if(x>=306 && y>=68 && y<130) {gameUi.openMapTouch();compatOpenPanel();}
+                else if(padCfg.scheme!=PadScheme::Old3DS && y>=222 && y<235 && x>=108 && x<220) touchSet=(x-108)/28;
+                else if(padCfg.scheme!=PadScheme::Old3DS && y>=222 && y<235 && x>=222 && x<274) touchPage=x<248?-1:1;
+                else if(padCfg.scheme!=PadScheme::Old3DS && y>=222 && y<235 && x>=277 && x<316) touchInteract=true;
+                else if(padCfg.scheme!=PadScheme::Old3DS && y>=151 && y<166 && (x<34 || x>=kHudW-34)) touchSet^=x<34?1:2;
+                else if(int slot=hudActionAt(x,y);slot>=0) touchSlot=slot;
+                else if(uint32_t q=hudQuestAt(x,y)) {gameUi.openTrackedQuest(gs,q);compatOpenPanel();}
+                else {
+                    const uint64_t hit=unitAtScreen(gs,cam,x,y,g_login.sessionMs());
+                    if(hit) {
+                        const auto* obj=gs.objects.find(hit); bool was=hit==gs.target();
+                        if(!was) gs.setTarget(hit,g_login.sessionMs());
+                        if(obj && obj->dead() && (obj->field(w3n::UF::UNIT_DYNAMIC_FLAGS)&1)) {
+                            std::string why=gs.interact(hit,pl,g_login.sessionMs());
+                            if(why.empty()) compatOpenPanel(); else gs.fail(why,g_login.sessionMs());
+                        } else if(was) touchInteract=true;
+                    }
                 }
             }
-            const u32 latched = (latchZL ? KEY_ZL : 0) | (latchZR ? KEY_ZR : 0);
-            held |= latched;
-            down |= latched & ~latchedBefore;
+            if(!padCfg.rearTriggers) { held &= ~(KEY_ZL|KEY_ZR); down &= ~(KEY_ZL|KEY_ZR); }
+            PadConfig effectivePad=padCfg;
+            if(padCfg.scheme!=PadScheme::Old3DS) { effectivePad.toggleModifiers=false; held|=(touchSet&1?KEY_ZL:0)|(touchSet&2?KEY_ZR:0); }
 #endif
             PadInput pi;
             pi.down = down;
             pi.held = held;
             pi.up = hidKeysUp();
-#if defined(W3D_COMPAT)
-            pi.up |= latchedBefore & ~latched;
-#endif
+
             pi.lx = std::clamp(cpRaw.dx / 156.0f, -1.0f, 1.0f);
             pi.ly = std::clamp(cpRaw.dy / 156.0f, -1.0f, 1.0f);
             pi.rx = std::clamp(csRaw.dx / 156.0f, -1.0f, 1.0f);
             pi.ry = std::clamp(csRaw.dy / 156.0f, -1.0f, 1.0f);
+#if defined(W3D_COMPAT)
+            if(freeHud && padCfg.scheme==PadScheme::Old3DS && touchSlot==4) {pad.nextClassicSet();touchSlot=-1;}
+            po = pad.update(pi, effectivePad, gs.inCombat(), cam.yaw, dt);
+            if(freeHud && po.mode==PadOut::None) {
+                if(touchPage) po.pageDelta=touchPage;
+                if(touchInteract) po.interact=true;
+                if(touchSlot>=0) {
+                    if(padCfg.scheme==PadScheme::Old3DS && touchSlot>=4) {
+                        if(touchSlot==5) po.interact=true;
+                        if(touchSlot==6) po.jump=true;
+                        if(touchSlot==7) po.chat=true;
+                    } else if(touchSlot==6 && po.set==0) po.jump=true;
+                    else po.slot=po.set*kPadButtons+touchSlot;
+                }
+                po.camYaw-=dragX*0.004f; po.camPitch+=(padCfg.invertY?1:-1)*dragY*0.004f;
+            }
+#else
             po = pad.update(pi, padCfg, gs.inCombat(), cam.yaw, dt);
+#endif
             uiIn = {down, (down & KEY_TOUCH) != 0, tp.px, tp.py, pl, charYaw, g_login.sessionMs(),
                     g_login.characterName().c_str(), &po, &padCfg, &bars};
             uiIn.touchHeld = (held & KEY_TOUCH) != 0;
@@ -1513,6 +1552,13 @@ int main() {
                 uiIn.groundAt = [](float x, float y, float zRef, float* z) { return streamerFloorHeight(x, y, zRef, z); };
             }
             uiOut = gameUi.update(gs, uiIn, walk);
+#if defined(W3D_COMPAT)
+            compatMapGesture(gameUi.mapPinchAllowed(gs));
+            static uint64_t lootSeen=0;
+            if(gs.lootWindow.open) {
+                if(gs.lootWindow.guid!=lootSeen) {lootSeen=gs.lootWindow.guid; if(padCfg.autoLoot && !gs.party.inGroup && gs.lootRolls.empty()) gs.takeAllLoot(g_login.sessionMs()); else compatOpenPanel();}
+            } else lootSeen=0;
+#endif
             if (uiOut.placing && padCfg.scheme == PadScheme::Old3DS) { po.dir = 0; po.turn = 0; }   // the Circle Pad aims, not walks
             for (const char* e : uiOut.sounds) audio::play(e);
             if (uiOut.soundChanged) audio::setVolumes(padCfg.musicVol, padCfg.sfxVol, padCfg.ambVol);
@@ -2640,6 +2686,7 @@ int main() {
             HudInput hi;
             hi.game = game;
             hi.nowMs = netMs;
+            hi.mapId=g_login.mapId(); hi.zone=uiIn.zone;
             memcpy(hi.camPos, cam.pos, sizeof hi.camPos);
             hi.camYaw = cam.yaw;
             hi.camPitch = cam.pitch;
@@ -2918,7 +2965,7 @@ int main() {
                     // the character list takes the right of the screen: the character stands left of the middle
                     const float shift = g_login.phase() == LoginFlow::Phase::CharCreate ? 0.0f : 0.33f;
                     const float right[3] = {-dir[1], dir[0], 0};   // the camera's right: forward (-dir) x up
-                    const float hw = dist * tanV * 400.0f / 240.0f;  // half the visible width at the character
+                    const float hw = dist * tanV * C3D_AspectRatioTop;  // half the visible width at the character
                     for (int k = 0; k < 3; ++k) {
                         target[k] = g.stand[k] + (k == 2 ? height * 0.52f : 0.0f) + right[k] * shift * hw;
                         eyePos[k] = target[k] + dir[k] * dist;

@@ -49,6 +49,9 @@ struct PadConfig {
     bool doodads = true;              // small world objects (trees, rocks, furniture)
     bool showStats = false;          // 5.35e: FPS and ping, small, at the bottom centre of the top screen
     int effects = 2;                  // stage 5.32: particles and lamp glows: 0 off, 1 low, 2 high
+    bool edgeAA = false; // optional compositing edge smoothing
+    bool rearTriggers = true; // rear touch acts as L2/R2
+    bool autoLoot = false; // take all after a manually opened loot window
     bool bigText = false;             // chat and lists on the touch screen in the bigger font
     bool chatBubbles = true;          // 6.67: say / yell / party lines in a bubble over the speaker
     bool dimHud = true;               // the top HUD fades out of combat
@@ -131,6 +134,7 @@ public:
     // camYaw: the camera's yaw; inCombat switches New 3DS face movement to strafing.
     PadOut update(const PadInput& in, const PadConfig& cfg, bool inCombat, float camYaw, float dt);
     int toggledSet() const { return toggled_; }
+    void nextClassicSet() { oldSet_=(oldSet_+1)%kPadSets; }
     void reset() { toggled_ = 0; lastMode_ = PadOut::None; selectCombo_ = false; xHeldMs_ = 0; xMenu_ = false; }
 
 private:

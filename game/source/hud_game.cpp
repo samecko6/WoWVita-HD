@@ -1,5 +1,6 @@
 #include <string.h>
 #include "hud_game.hpp"
+#include <3ds.h>
 #include "buttons.hpp"
 
 #include <ctype.h>
@@ -233,14 +234,25 @@ void unitFrame(HudList& l, const HudInput& in, const WorldObject& u, bool player
     else if (player || u.type == ObjType::Player || g.inParty(u.guid)) snprintf(b, sizeof b, "%u / %u", (unsigned)hp, (unsigned)hpMax);
     else snprintf(b, sizeof b, "%u%%", (unsigned)(hpMax ? ((uint64_t)hp * 100 + hpMax / 2) / hpMax : 0));
     const int th = HudList::lineHeight();
-    l.textCentered(bx + bw / 2, by + bh / 2 - th / 2, b, kWhite);
+    auto barText = [&](const char* text) {
+        HudList tmp;
+        tmp.text(0, 0, text, kWhite, false);
+        if (tmp.q.empty() || bw < 3 || bh < 3) return;
+        int x0=32767,y0=32767,x1=-32768,y1=-32768;
+        for (const auto& q : tmp.q) { x0=std::min(x0,(int)q.x0); y0=std::min(y0,(int)q.y0); x1=std::max(x1,(int)q.x1); y1=std::max(y1,(int)q.y1); }
+        if (x1<=x0 || y1<=y0) return;
+        float s=std::min(1.0f,std::min((bw-2.0f)/(x1-x0),(bh-1.0f)/(y1-y0)));
+        float ox=bx+(bw-(x1-x0)*s)*0.5f, oy=by+(bh-(y1-y0)*s)*0.5f;
+        for (const auto& q : tmp.q) l.quad((int)lroundf(ox+(q.x0-x0)*s),(int)lroundf(oy+(q.y0-y0)*s),(int)lroundf(ox+(q.x1-x0)*s),(int)lroundf(oy+(q.y1-y0)*s),q.u0,q.v0,q.u1,q.v1,q.color,q.tex,q.mode);
+    };
+    barText(b);
     Power pw = powerOf(u);
     fg.rect(kBarX0, kHealthY1 + 1, kBarX1, kManaY1, &bx, &by, &bw, &bh);
     if (pw.max) {
         l.bar(bx, by, bw, bh, (float)pw.cur / (float)pw.max, powerColor(pw.type));
         if (player || u.type == ObjType::Player) {
             snprintf(b, sizeof b, "%u / %u", (unsigned)pw.cur, (unsigned)pw.max);
-            l.textCentered(bx + bw / 2, by + bh / 2 - th / 2, b, kWhite);
+            barText(b);
         }
     } else {
         l.rect(bx, by, bw, bh, hudRgba(0, 0, 0, 120));
@@ -424,7 +436,12 @@ bool hudProject(const HudInput& in, const float w[3], float* sx, float* sy) {
     float xc = d[0] * right[0] + d[1] * right[1] + d[2] * right[2];
     float yc = d[0] * up[0] + d[1] * up[1] + d[2] * up[2];
     const float t = 0.57735027f;   // tan(30 deg): 60 degree vertical field of view
-    *sx = kHudW * 0.5f + (xc / zc) / (t * (kHudW / (float)kHudH)) * (kHudW * 0.5f);
+#if defined(W3D_COMPAT)
+    const float aspect=960.0f/544.0f;
+#else
+    const float aspect=kHudW/(float)kHudH;
+#endif
+    *sx = kHudW * 0.5f + (xc / zc) / (t * aspect) * (kHudW * 0.5f);
     *sy = kHudH * 0.5f - (yc / zc) / t * (kHudH * 0.5f);
     return true;
 }
@@ -518,7 +535,11 @@ static void drawCharSheet(HudList& l, const HudInput& in) {
     l.textRight(kHudW - 12, kHudH - lh - 4, b, c.durabilityPct < 25 ? kRed : kGrey);
 }
 
+namespace { struct HudQuestHit { int x,y,w,h; uint32_t id; }; std::vector<HudQuestHit> questHits; bool actionHits=false; }
+uint32_t hudQuestAt(int x,int y) { for (const auto& r:questHits) if(x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h) return r.id; return 0; }
+int hudActionAt(int x,int y) { if(!actionHits) return -1; const int dx[4]={0,23,0,-23},dy[4]={-19,0,19,0}; int best=-1, d=15*15; for(int b=0;b<8;++b){int a=x-(b<4?37:kHudW-37)-dx[b%4],c=y-199-dy[b%4]; if(a*a+c*c<d){d=a*a+c*c;best=b;}} return best; }
 void hudBuildGame(HudList& l, const HudInput& in) {
+    questHits.clear(); actionHits=false;
     l.clear();
     if (in.charSheet) { drawCharSheet(l, in); return; }   // UI stage 14: the character window instead of the HUD
     const w3n::GameSession& g = *in.game;
@@ -818,11 +839,26 @@ void hudBuildGame(HudList& l, const HudInput& in) {
         // (the target of the target is on the touch screen, Combat tab)
     }
 
+#if defined(W3D_COMPAT)
+    // A compact north-up zone-map preview; no new game data needed.
+    const int mx=306,my=68,mw=92,mh=62;
+    l.rect(mx,my,mw,mh,hudRgba(14,20,24,235));
+    const auto mini=ui::assets().zoneAt(in.mapId,mv.x,mv.y,in.zone);
+    float pu=0.5f,pv=0.5f;
+    if(mini.ok() && mini.toUv(mv.x,mv.y,&pu,&pv)) {
+        constexpr float span=0.28f;
+        float u0=std::clamp(pu-span/2,0.0f,1.0f-span),v0=std::clamp(pv-span/2,0.0f,1.0f-span);
+        l.imagePart(mx+1,my+1,mw-2,mh-2,mini.image,u0,v0,u0+span,v0+span);
+        int px=mx+1+(int)((pu-u0)/span*(mw-2)),py=my+1+(int)((pv-v0)/span*(mh-2));
+        l.rect(px-2,py-2,5,5,hudRgba(0,0,0)); l.rect(px-1,py-1,3,3,kWhite);
+    } else { l.textCentered(mx+mw/2,my+20,"Map",kGold,false); }
+    l.outline(mx,my,mw,mh,kBorder); l.text(mx+3,my+2,"N",kWhite,true);
+#endif
     // ---- quest tracker (stage 5.14, 6.63): the followed quests under the minimap like the original's quest watch (up to five,
     // each with the colour its area has on the map)
     if (in.questTracker && in.followed) {
         std::vector<w3n::QuestLogEntry> log = g.questLog();
-        const int x = kHudW - 142, yMax = 196;
+        const int x = kHudW - 142, yMax = 174;
         int y = 132, shown = 0, slot = 0;
         for (uint32_t qid : *in.followed) {
             const w3n::QuestLogEntry* ep = nullptr;
@@ -832,8 +868,9 @@ void hudBuildGame(HudList& l, const HudInput& in) {
             const w3n::QuestLogEntry& e = *ep;
             std::vector<std::string> lines = g.questProgressKnown(e);
             if (y + 10 * (1 + (int)std::min<size_t>(lines.size(), 3)) > yMax) break;
+            const int hitY=y;
             std::string t = ascii(g.questTitleKnown(e.id));
-            while (t.size() > 1 && HudList::width(t) > 130) t.pop_back();
+            t=HudList::fit(t,130);
             l.rect(x - 2, y, HudList::width(t) + 14, 10, hudRgba(0, 0, 0, 80));   // a faint strip: readable over the sky
             l.rect(x, y + 2, 6, 6, questSlotColor(mySlot));
             l.text(x + 9, y, t, e.failed ? hudRgba(255, 70, 70) : e.complete ? hudRgba(80, 230, 80) : kGold);
@@ -842,13 +879,14 @@ void hudBuildGame(HudList& l, const HudInput& in) {
             for (const std::string& line : lines) {
                 if (k++ >= 3 || line == "(complete)" || line == "(failed)") continue;
                 std::string tl = " - " + ascii(line);
-                while (tl.size() > 1 && HudList::width(tl) > 140) tl.pop_back();
+                tl=HudList::fit(tl,140);
                 size_t slash = line.rfind('/');
                 bool done = slash != std::string::npos && line.substr(line.rfind(' ') + 1, slash - line.rfind(' ') - 1) == line.substr(slash + 1);
                 l.rect(x - 2, y, HudList::width(tl) + 4, 10, hudRgba(0, 0, 0, 80));
                 l.text(x, y, tl, done ? hudRgba(150, 150, 150) : kWhite);
                 y += 10;
             }
+            questHits.push_back({x-2,hitY,144,y-hitY+3,e.id});
             y += 3;
             ++shown;
         }
@@ -925,6 +963,7 @@ void hudBuildGame(HudList& l, const HudInput& in) {
             l.text(tx0, 175, t1, pv.mode == 1 ? hudRgba(255, 90, 90) : hudRgba(110, 255, 110));
             l.text(tx0, 187, t2, kWhite);
         } else {
+            actionHits=true;
             const bool old = in.old3ds;   // 7.21: the Old 3DS has no ZL/ZR and no C-Stick; its D-pad may be the camera
             // UI stage 2: crossbars in the bottom corners (the centre stays on the world) - D-pad diamond bottom left,
             // face buttons bottom right, icons 22 px,
@@ -986,9 +1025,9 @@ void hudBuildGame(HudList& l, const HudInput& in) {
                     l.outline(x, y, 32, 15, on ? kGold : hudRgba(150, 150, 150, 200));
                     l.textCentered(x + 16, y + 2, btnName(k ? Btn::ZR : Btn::ZL), on ? kGold : kGrey, false);
                 }
-                char t[16];
-                snprintf(t, sizeof t, "p%d", pv.page + 1);
-                l.text(38, 154, t, kGrey);
+                for(int s=0;s<4;++s) { int x=108+s*28; l.rect(x,224,26,10,s==pv.set?hudRgba(130,100,35,240):hudRgba(0,0,0,180)); l.textCentered(x+13,223,std::to_string(s+1),kWhite,false); }
+                l.rect(222,224,52,10,hudRgba(0,0,0,180)); l.textCentered(248,223,"< P"+std::to_string(pv.page+1)+" >",kGold,false);
+                l.rect(277,222,39,12,hudRgba(0,0,0,200)); l.textCentered(296,222,"Use",kGold,false);
             }
         }
     }

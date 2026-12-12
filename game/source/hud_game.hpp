@@ -38,6 +38,7 @@ struct HudCooldown { ui::Image icon; std::string name; uint32_t ms = 0, totalMs 
 struct HudInput {
     const w3n::GameSession* game = nullptr;
     uint32_t nowMs = 0;
+    uint32_t mapId=0, zone=0;
     float camPos[3] = {0, 0, 0};
     float camYaw = 0, camPitch = 0;       // the 3D camera (radians, yaw 0 = +x)
     const char* selfName = "";
@@ -70,3 +71,6 @@ struct HudInput {
 void hudBuildGame(HudList& out, const HudInput& in);
 // World point -> top-screen pixel with the renderer's camera (60 deg vertical FOV, 400:240). False when behind it.
 bool hudProject(const HudInput& in, const float world[3], float* sx, float* sy);
+
+uint32_t hudQuestAt(int x, int y);
+int hudActionAt(int x, int y);

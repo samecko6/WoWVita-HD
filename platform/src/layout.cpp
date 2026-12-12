@@ -9,6 +9,7 @@
 //         the game, a tap outside closes it. A tap on the scene selects the unit under it (game/source/main.cpp:
 //         unitAtScreen; a tap on the selected unit interacts). The tap that opens or closes the panel is not passed on.
 #include "platform.h"
+#include <cstdlib>
 
 namespace compat {
 
@@ -24,8 +25,12 @@ bool g_wasDown = false;
 bool g_gameTouch = false;  // the current touch started inside the touch screen: it goes to the game
 bool g_worldTap = false;   // a tap on the scene since the game last asked (compatWorldTap)
 int g_worldX = 0, g_worldY = 0;
+bool sceneDown=false, sceneDrag=false, mapGesture=false, gestureCancel=false;
+int sceneX=0,sceneY=0,lastX=0,lastY=0,dragX=0,dragY=0,pinchDelta=0;
 
-const int kPanelW = 640, kPanelH = 480, kThumbW = 128, kThumbH = 96, kMargin = 8;
+const int kPanelW = 640, kPanelH = 480, kThumbW = 64, kThumbH = 48, kMargin = 8;
+
+Rect thumbRect() { return {displayWidth()*77/400, displayHeight()-kThumbH-kMargin, kThumbW, kThumbH}; }
 
 Rect panelRect() {
     const int W = displayWidth(), H = displayHeight();
@@ -55,7 +60,7 @@ int layoutMode() { return g_mode; }
 void layoutSetMode(int mode) {
     g_mode = mode < 0 || mode > 2 ? 0 : mode;
     g_panel = false;
-    g_gameTouch = false;
+    g_gameTouch = false; sceneDown=false; sceneDrag=false;
 }
 void layoutNextMode() { layoutSetMode((g_mode + 1) % 3); }
 bool layoutPanelOpen() { return g_mode != 2 || g_panel; }
@@ -63,10 +68,9 @@ bool layoutPanelOpen() { return g_mode != 2 || g_panel; }
 Rect layoutTop() {
     const int W = displayWidth(), H = displayHeight();
     if (g_mode != 0) {
-        const int h = H, w = h * 400 / 240;
-        return {(W - w) / 2, 0, w, h};
+        return {0, 0, W, H};
     }
-    const int w = W - 320, h = w * 240 / 400;
+    const int w = W - 320, h = w * H / W;
     return {0, (H - h) / 2, w, h};
 }
 
@@ -74,12 +78,12 @@ Rect layoutTop() {
 // never upscales the scene.
 Rect layoutTopMax() {
     const int H = displayHeight();
-    return {0, 0, H * 400 / 240, H};
+    return {0, 0, displayWidth(), H};
 }
 
 Rect layoutBottom() {
     const int W = displayWidth(), H = displayHeight();
-    if (g_mode == 2) return g_panel ? panelRect() : Rect{W - kThumbW - kMargin, H - kThumbH - kMargin, kThumbW, kThumbH};
+    if (g_mode == 2) return g_panel ? panelRect() : thumbRect();
     if (g_mode == 1) return {W - 256 - 8, H - 192 - 8, 256, 192};
     return {W - 320, (H - 240) / 2, 320, 240};
 }
@@ -96,15 +100,17 @@ bool layoutTouch(bool down, int dx, int dy, int* tx, int* ty) {
     const bool start = down && !g_wasDown;
     g_wasDown = down;
     if (!down) {
+        if(sceneDown && !sceneDrag) worldTap(sceneX,sceneY);
+        sceneDown=false; sceneDrag=false;
         g_gameTouch = false;
         return false;
     }
     if (start) {
         if (g_mode == 2 && !g_panel) {   // the preview opens the panel (this tap is only for that); the scene: nothing
-            const int W = displayWidth(), H = displayHeight(), pad = 12;   // (a little around the preview counts)
-            const Rect thumb{W - kThumbW - kMargin - pad, H - kThumbH - kMargin - pad, kThumbW + 2 * pad, kThumbH + 2 * pad};
+            const int pad = 3;
+            Rect thumb=thumbRect(); thumb.x-=pad; thumb.y-=pad; thumb.w+=2*pad; thumb.h+=2*pad;
             if (inside(thumb, dx, dy)) g_panel = true;
-            else worldTap(dx, dy);
+            else if(inside(layoutTop(),dx,dy)) { sceneDown=true; sceneDrag=false; sceneX=lastX=dx; sceneY=lastY=dy; }
             g_gameTouch = false;
             return false;
         }
@@ -113,9 +119,12 @@ bool layoutTouch(bool down, int dx, int dy, int* tx, int* ty) {
             g_panel = false;
             return false;
         }
-        if (!g_gameTouch) worldTap(dx, dy);   // modes 0 / 1: a tap on the top screen's picture
+        if (!g_gameTouch && inside(layoutTop(),dx,dy)) { sceneDown=true; sceneDrag=false; sceneX=lastX=dx; sceneY=lastY=dy; }   // modes 0 / 1: a tap on the top screen's picture
     }
-    if (!g_gameTouch) return false;
+    if (!g_gameTouch) {
+        if(sceneDown) { if(abs(dx-sceneX)+abs(dy-sceneY)>12) sceneDrag=true; if(sceneDrag){dragX+=dx-lastX;dragY+=dy-lastY;} lastX=dx;lastY=dy; }
+        return false;
+    }
     // a drag that leaves the touch screen stays on its edge, as on the 3DS
     toTouch(layoutBottom(), dx, dy, tx, ty);
     return true;
@@ -131,3 +140,12 @@ extern "C" int compatWorldTap(int* x, int* y) {
     *y = compat::g_worldY;
     return 1;
 }
+
+extern "C" void compatOpenPanel() { compat::g_panel=true; }
+extern "C" void compatMapGesture(bool on) { compat::mapGesture=on; }
+extern "C" bool compatMapGestureAllowed() { return compat::mapGesture; }
+extern "C" void compatCancelGesture() { compat::sceneDown=false; compat::sceneDrag=false; compat::g_gameTouch=false; compat::g_wasDown=false; compat::g_worldTap=false; compat::gestureCancel=true; }
+extern "C" void compatPushPinch(int n) { compat::pinchDelta+=n; }
+extern "C" int compatTakePinch() { int n=compat::pinchDelta;compat::pinchDelta=0;return n; }
+extern "C" bool compatTakeGestureCancel() { bool b=compat::gestureCancel;compat::gestureCancel=false;return b; }
+extern "C" void compatTakeDrag(int* x,int* y) { *x=compat::dragX;*y=compat::dragY;compat::dragX=compat::dragY=0; }

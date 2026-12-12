@@ -386,7 +386,7 @@ struct Frustum {
         r[0] /= rl; r[1] /= rl;
         float u[3] = {r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]};
         const float hv = (30.0f + 3.0f) * 3.14159265f / 180.0f;               // vertical half-FOV + margin
-        const float hh = atanf(tanf(30.0f * 3.14159265f / 180.0f) * 400.0f / 240.0f) + 3.0f * 3.14159265f / 180.0f;
+        const float hh = atanf(tanf(30.0f * 3.14159265f / 180.0f) * C3D_AspectRatioTop) + 3.0f * 3.14159265f / 180.0f;
         float sh = sinf(hh), ch = cosf(hh), sv = sinf(hv), cv = cosf(hv);
         for (int k = 0; k < 3; ++k) {
             n[0][k] = f[k] * sh + r[k] * ch;   // left
